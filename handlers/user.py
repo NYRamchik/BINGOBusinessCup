@@ -88,69 +88,42 @@ async def cancel_proof(message: Message, state: FSMContext) -> None:
         "↩️ Отменено. Возвращаемся в меню.",
         reply_markup=main_menu_keyboard(done),
     )
-
-
 # ── Приём пруфа: ФОТО (одно или медиагруппа) ─────────────────────────────────
 
 @router.message(ProofUpload.waiting_for_proof, F.photo)
-async def proof_photo_received(message: Message, state: FSMContext, bot: Bot) -> None:
-    mg_id = message.media_group_id
+async def proof_photo_received(message: Message, state: FSMContext, bot: Bot, album: list[Message] = None) -> None:
+    """
+    Обрабатывает фото (одно или альбом).
+    album — список всех фото из медиагруппы (от AlbumMiddleware)
+    """
+    data = await state.get_data()
+    task_id = data["task_id"]
+    user = message.from_user
+    await state.clear()
 
-    if mg_id:
-        # ── Часть медиагруппы (несколько фото) ──
-        if mg_id not in _media_groups:
-            # Первое фото группы — забираем state и планируем отправку
-            data = await state.get_data()
-            await state.clear()
-
-            _media_groups[mg_id] = {
-                "photos":     [],
-                "state_data": data,
-                "user_id":    message.from_user.id,
-                "username":   message.from_user.username or message.from_user.full_name,
-                "chat_id":    message.chat.id,
-            }
-            # Запускаем задачу, которая подождёт все фото и пришлёт их пакетом
-            asyncio.create_task(_flush_media_group(mg_id, bot))
-
-        # Добавляем file_id текущего фото (берём наибольшее разрешение)
-        _media_groups[mg_id]["photos"].append(message.photo[-1].file_id)
-
+    # Если это альбом (несколько фото) — берём все file_id
+    if album:
+        photos = [msg.photo[-1].file_id for msg in album]
     else:
-        # ── Одиночное фото ──
-        data = await state.get_data()
-        await state.clear()
+        # Одиночное фото
+        photos = [message.photo[-1].file_id]
 
-        task_id = data["task_id"]
-        user = message.from_user
-        await _send_single_photo(bot, user.id, user.username or user.full_name,
-                                 message.photo[-1].file_id, task_id)
+    # Отправляем в админ-чат
+    await _send_photos_to_admin(bot, user.id, user.username or user.full_name, 
+                                photos, task_id)
 
-        done = await get_user_tasks(user.id)
-        await message.answer(
-            "⏳ Пруф отправлен на проверку! Ожидай ответа от организаторов.",
-            reply_markup=main_menu_keyboard(done),
-        )
+    # Уведомляем пользователя
+    done = await get_user_tasks(user.id)
+    await message.answer(
+        "⏳ Пруф отправлен на проверку! Ожидай ответа от организаторов.",
+        reply_markup=main_menu_keyboard(done),
+    )
 
 
-async def _flush_media_group(mg_id: str, bot: Bot) -> None:
-    """
-    Ждёт 0.8 сек (пока все фото группы придут), затем пересылает
-    их пакетом (send_media_group) в чат админов.
-    """
-    await asyncio.sleep(0.8)
-
-    group = _media_groups.pop(mg_id, None)
-    if not group:
-        return
-
-    photos:    list[str] = group["photos"]
-    task_id:   int       = group["state_data"]["task_id"]
-    user_id:   int       = group["user_id"]
-    username:  str       = group["username"]
-    chat_id:   int       = group["chat_id"]
-    task_name: str       = TASKS[task_id]
-
+async def _send_photos_to_admin(bot: Bot, user_id: int, username: str,
+                                 photos: list[str], task_id: int) -> None:
+    """Отправляет фото (одно или альбом) в чат админов."""
+    task_name = TASKS[task_id]
     username_display = f"@{username}" if username and not username.lstrip("-").isdigit() else f"ID {user_id}"
     caption = (
         f"📬 <b>Новый пруф ({len(photos)} фото)</b>\n"
@@ -168,8 +141,7 @@ async def _flush_media_group(mg_id: str, bot: Bot) -> None:
             parse_mode="HTML",
         )
     else:
-        # Несколько фото — send_media_group (без кнопок),
-        # затем отдельное сообщение с кнопками «Принять / Отклонить»
+        # Несколько фото — альбом + кнопки отдельно
         media = [InputMediaPhoto(media=fid) for fid in photos]
         media[0].caption = caption
         media[0].parse_mode = "HTML"
