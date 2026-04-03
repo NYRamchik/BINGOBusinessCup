@@ -44,7 +44,7 @@ async def cmd_start(message: Message) -> None:
 
     await message.answer(
         f"🎯 <b>BINGO — Business Cup</b>\n\n"
-        f"Выполни любые <b>6 из 16</b> заданий и стань победителем!\n"
+        f"Выполни любые как можно боьлше заданий и стань победителем!\n"
         f"Выполнено: <b>{completed}/16</b>\n\n"
         f"Нажми на задание, чтобы увидеть условие и отправить пруф 👇",
         reply_markup=main_menu_keyboard(done),
