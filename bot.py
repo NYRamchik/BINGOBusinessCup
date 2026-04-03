@@ -1,0 +1,75 @@
+"""
+bot.py — Точка входа. Запускай: python bot.py
+
+Структура:
+  bot.py
+  config.py
+  database.py
+  keyboards.py
+  states.py
+  filters.py
+  middleware/
+    album.py       ← сборка медиа-альбомов
+  handlers/
+    user.py
+    admin.py
+"""
+
+import asyncio
+import logging
+
+from aiogram import Bot, Dispatcher
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.fsm.storage.memory import MemoryStorage
+
+from config import BOT_TOKEN, ADMIN_CHAT_ID, ADMIN_IDS, ALBUM_LATENCY
+from database import init_db
+from middleware.album import AlbumMiddleware
+from handlers import user as user_handlers
+from handlers import admin as admin_handlers
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)-8s | %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+
+async def main() -> None:
+    # ── Проверка конфига ──
+    if not BOT_TOKEN:
+        raise ValueError("BOT_TOKEN не задан в .env!")
+    if not ADMIN_CHAT_ID:
+        raise ValueError("ADMIN_CHAT_ID не задан в .env!")
+    if not ADMIN_IDS:
+        logger.warning("ADMIN_IDS не заданы — /export работать не будет!")
+
+    # ── Инициализация БД (с автомиграцией) ──
+    await init_db()
+    logger.info("База данных инициализирована / мигрирована.")
+
+    # ── Бот и диспетчер ──
+    bot = Bot(
+        token=BOT_TOKEN,
+        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+    )
+    dp = Dispatcher(storage=MemoryStorage())
+
+    # ── Middleware: Album (регистрируем ТОЛЬКО на Message) ──
+    dp.message.middleware(AlbumMiddleware(latency=ALBUM_LATENCY))
+
+    # ── Роутеры (admin первым — чтобы /export не перехватил user-хэндлер) ──
+    dp.include_router(admin_handlers.router)
+    dp.include_router(user_handlers.router)
+
+    logger.info("Бот запущен. Ожидание сообщений...")
+    try:
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+    finally:
+        await bot.session.close()
+        logger.info("Бот остановлен.")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
