@@ -121,4 +121,4 @@ TASK_DESCRIPTIONS: dict[int, str] = {
 }
 
 # Сколько заданий нужно выполнить для победы
-WIN_THRESHOLD: int = 6
+WIN_THRESHOLD: int = 16
