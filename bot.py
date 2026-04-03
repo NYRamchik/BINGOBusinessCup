@@ -17,11 +17,13 @@ bot.py — Точка входа. Запускай: python bot.py
 
 import asyncio
 import logging
+import os
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.fsm.storage.redis import RedisStorage
+from redis.asyncio import Redis
 
 from config import BOT_TOKEN, ADMIN_CHAT_ID, ADMIN_IDS, ALBUM_LATENCY
 from database import init_db
@@ -49,12 +51,20 @@ async def main() -> None:
     await init_db()
     logger.info("База данных инициализирована / мигрирована.")
 
+    # ── Redis Storage для FSM ──
+    redis_url = os.getenv("REDIS_URL")
+    if not redis_url:
+        raise ValueError("REDIS_URL не задан в переменных!")
+    
+    redis = Redis.from_url(redis_url)
+    storage = RedisStorage(redis=redis)
+
     # ── Бот и диспетчер ──
     bot = Bot(
         token=BOT_TOKEN,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
-    dp = Dispatcher(storage=MemoryStorage())
+    dp = Dispatcher(storage=storage)
 
     # ── Middleware: Album (регистрируем ТОЛЬКО на Message) ──
     dp.message.middleware(AlbumMiddleware(latency=ALBUM_LATENCY))
@@ -67,6 +77,7 @@ async def main() -> None:
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
+        await redis.close()
         await bot.session.close()
         logger.info("Бот остановлен.")
 
