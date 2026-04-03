@@ -13,7 +13,7 @@ ADMIN_CHAT_ID: int = int(os.getenv("ADMIN_CHAT_ID", "0"))
 ADMIN_IDS: list[int] = [
     int(x.strip()) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()
 ]
-ALBUM_LATENCY = 1
+ALBUM_LATENCY = 0.7
 # ── База данных ───────────────────────────────────────────────────────────────
 DB_PATH: str = "bingo.db"
 
