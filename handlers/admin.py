@@ -157,7 +157,7 @@ async def _check_winner(bot: Bot, user_id: int, total_done: int) -> None:
                 f"🏆 <b>ПОБЕДИТЕЛЬ!</b>\n\n"
                 f"Пользователь {username_display} (ID: <code>{user_id}</code>) "
                 f"выполнил(а) {WIN_THRESHOLD} заданий из 16!\n"
-                f"Время победы зафиксировано в базе данных."
+                f"Время победы зафиксировано в классной базе данных."
             ),
             parse_mode="HTML",
         )
