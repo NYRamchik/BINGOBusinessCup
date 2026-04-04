@@ -128,6 +128,16 @@ async def is_task_done(user_id: int, task_id: int) -> bool:
     return bool(row[0]) if row else False
 
 
+async def get_user_username(user_id: int) -> Optional[str]:
+    """Returns the stored username for a given user_id, or None if not found."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute(
+            "SELECT username FROM users WHERE user_id = ?", (user_id,)
+        ) as cur:
+            row = await cur.fetchone()
+    return row[0] if row else None
+
+
 async def was_notified_win(user_id: int) -> bool:
     async with aiosqlite.connect(DB_PATH) as db:
         async with db.execute(
