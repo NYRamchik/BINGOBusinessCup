@@ -7,16 +7,15 @@ handlers/admin.py — Хэндлеры для администраторов.
   • /exportcsv — CSV
 """
 
-import aiosqlite
-
 from aiogram import Router, F, Bot
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message, BufferedInputFile
 
-from config import ADMIN_IDS, ADMIN_CHAT_ID, TASKS, WIN_THRESHOLD, DB_PATH
+from config import ADMIN_IDS, ADMIN_CHAT_ID, TASKS, WIN_THRESHOLD
 from database import (
     complete_task,
     get_user_tasks,
+    get_user_username,
     was_notified_win,
     mark_notified_win,
     export_csv,
@@ -122,12 +121,7 @@ async def _check_winner(bot: Bot, user_id: int, total_done: int) -> None:
     await mark_notified_win(user_id)
 
     # Получаем username из БД
-    async with aiosqlite.connect(DB_PATH) as db:
-        async with db.execute(
-            "SELECT username FROM users WHERE user_id = ?", (user_id,)
-        ) as cur:
-            row = await cur.fetchone()
-    username = row[0] if row else str(user_id)
+    username = await get_user_username(user_id) or str(user_id)
     username_display = (
         f"@{username}"
         if username and not username.lstrip("-").isdigit()
