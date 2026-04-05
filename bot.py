@@ -74,16 +74,21 @@ async def main() -> None:
         token=BOT_TOKEN,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
+    logger.info("✅ Bot instance created")
     dp = Dispatcher(storage=storage)
+    logger.info("✅ Dispatcher created")
 
     # ── Middleware: Album (регистрируем ТОЛЬКО на Message) ──
     dp.message.middleware(AlbumMiddleware(latency=ALBUM_LATENCY))
+    logger.info("✅ Middleware registered")
 
     # ── Роутеры (admin первым — чтобы /export не перехватил user-хэндлер) ──
     dp.include_router(admin_handlers.router)
     dp.include_router(user_handlers.router)
+    logger.info("✅ Routers registered")
 
-    logger.info("Бот запущен. Ожидание сообщений...")
+    logger.info("🚀 Starting polling...")
+
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
