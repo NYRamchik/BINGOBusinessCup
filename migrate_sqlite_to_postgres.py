@@ -115,10 +115,16 @@ async def migrate() -> None:
 
     # ── Connect to PostgreSQL ──────────────────────────────────────────────────
     try:
-        pg_conn: asyncpg.Connection = await asyncpg.connect(DATABASE_URL)
+        pg_conn: asyncpg.Connection = await asyncio.wait_for(
+            asyncpg.connect(DATABASE_URL),
+            timeout=5.0
+        )
+    except asyncio.TimeoutError:
+        print("❌ PostgreSQL connection timeout (5s) — skipping migration", file=sys.stderr)
+        return
     except Exception as exc:
         print(f"❌ Could not connect to PostgreSQL: {exc}", file=sys.stderr)
-        sys.exit(1)
+        return
 
     try:
         # Verify the users table exists in PostgreSQL (created by init_db)
