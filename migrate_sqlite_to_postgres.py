@@ -23,7 +23,7 @@ load_dotenv()
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
-SQLITE_PATH: str = os.getenv("SQLITE_PATH", "bingo.db")
+SQLITE_PATH: str = os.getenv("SQLITE_PATH", "/app/data/bingo.db")
 DATABASE_URL: str = os.getenv("DATABASE_URL", "")
 
 # Task IDs — must match config.py
@@ -83,8 +83,8 @@ async def migrate() -> None:
         sys.exit(1)
 
     if not os.path.exists(SQLITE_PATH):
-        print(f"❌ SQLite database not found: {SQLITE_PATH}", file=sys.stderr)
-        sys.exit(1)
+        print(f"⚠️  SQLite database not found at {SQLITE_PATH} — skipping migration.")
+        sys.exit(0)
 
     print(f"📂 Reading from SQLite: {SQLITE_PATH}")
     print(f"🐘 Writing to PostgreSQL: {DATABASE_URL.split('@')[-1]}")  # hide credentials
