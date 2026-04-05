@@ -65,7 +65,13 @@ async def main() -> None:
     if not redis_url:
         raise ValueError("REDIS_URL не задан в переменных!")
     
-    redis = Redis.from_url(redis_url)
+    redis = Redis.from_url(redis_url, socket_connect_timeout=5, socket_timeout=5)
+    try:
+        await redis.ping()
+        logger.info("✅ Redis connected")
+    except Exception as exc:
+        logger.error("❌ Redis connection failed: %s", exc)
+        raise
     storage = RedisStorage(redis=redis)
 
     # ── Бот и диспетчер ──
