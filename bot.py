@@ -23,6 +23,9 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.fsm.storage.redis import RedisStorage
+from redis.asyncio import Redis
+from migrate_sqlite_to_postgres import migrate
 
 from config import BOT_TOKEN, ADMIN_CHAT_ID, ADMIN_IDS, ALBUM_LATENCY
 from database import init_db
@@ -51,17 +54,28 @@ async def main() -> None:
     logger.info("База данных инициализирована / мигрирована.")
 
     # ── Миграция данных из SQLite в PostgreSQL (если есть) ──
-    # DISABLED FOR NOW - causing startup hang
-    # logger.info("🔄 Checking for SQLite data to migrate...")
-    # try:
-    #     await migrate()
-    #     logger.info("✅ Migration check complete")
-    # except Exception as exc:
-    #     logger.error("Migration failed, continuing without it: %s", exc)
+    logger.info("🔄 Checking for SQLite data to migrate...")
+    try:
+        await migrate()
+        logger.info("✅ Migration check complete")
+    except Exception as exc:
+        logger.error("Migration failed, continuing without it: %s", exc)
 
-    # ── FSM Storage (using MemoryStorage for now) ──
-    storage = MemoryStorage()
-    logger.info("✅ FSM storage initialized (MemoryStorage)")
+    # ── Redis Storage для FSM ──
+    redis_url = os.getenv("REDIS_URL")
+    if redis_url:
+        try:
+            redis = Redis.from_url(redis_url, socket_connect_timeout=5, socket_timeout=5, decode_responses=True)
+            storage = RedisStorage(redis=redis)
+            logger.info("✅ Redis storage initialized")
+        except Exception as exc:
+            logger.warning("Redis failed, falling back to MemoryStorage: %s", exc)
+            storage = MemoryStorage()
+            redis = None
+    else:
+        logger.warning("REDIS_URL not set, using MemoryStorage")
+        storage = MemoryStorage()
+        redis = None
 
     # ── Бот и диспетчер ──
     bot = Bot(
@@ -86,6 +100,8 @@ async def main() -> None:
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
+        if redis:
+            await redis.close()
         await bot.session.close()
         logger.info("Бот остановлен.")
 
