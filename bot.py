@@ -23,7 +23,6 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
-from migrate_sqlite_to_postgres import migrate
 
 from config import BOT_TOKEN, ADMIN_CHAT_ID, ADMIN_IDS, ALBUM_LATENCY
 from database import init_db
@@ -52,12 +51,13 @@ async def main() -> None:
     logger.info("База данных инициализирована / мигрирована.")
 
     # ── Миграция данных из SQLite в PostgreSQL (если есть) ──
-    logger.info("🔄 Checking for SQLite data to migrate...")
-    try:
-        await migrate()
-        logger.info("✅ Migration check complete")
-    except Exception as exc:
-        logger.error("Migration failed, continuing without it: %s", exc)
+    # DISABLED - migration script hangs on startup
+    # logger.info("🔄 Checking for SQLite data to migrate...")
+    # try:
+    #     await migrate()
+    #     logger.info("✅ Migration check complete")
+    # except Exception as exc:
+    #     logger.error("Migration failed, continuing without it: %s", exc)
 
     # ── FSM Storage (MemoryStorage - simple and reliable) ──
     storage = MemoryStorage()
