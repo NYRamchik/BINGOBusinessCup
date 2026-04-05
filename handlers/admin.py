@@ -13,7 +13,7 @@ from aiogram import Router, F, Bot
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message, BufferedInputFile
 
-from config import ADMIN_IDS, ADMIN_CHAT_ID, TASKS, WIN_THRESHOLD, DB_PATH
+from config import ADMIN_IDS, ADMIN_CHAT_ID, TASKS, WIN_THRESHOLD
 from database import (
     complete_task,
     get_user_tasks,
