@@ -1,8 +1,8 @@
 """
-database.py — Все операции с SQLite через aiosqlite.
+database.py — Все операции с PostgreSQL через asyncpg.
 
 Схема таблицы users:
-  user_id        INTEGER PRIMARY KEY
+  user_id        BIGINT PRIMARY KEY
   username       TEXT
   task_1..16     INTEGER (0 / 1)
   ts_1..16       TEXT    (ISO timestamp выполнения или NULL)
@@ -10,7 +10,7 @@ database.py — Все операции с SQLite через aiosqlite.
   ts_win         TEXT    (timestamp момента победы)
 """
 
-import aiosqlite
+import asyncpg
 import csv
 import io
 from datetime import datetime, timezone
@@ -19,7 +19,19 @@ from typing import Optional
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment
 
-from config import DB_PATH, TASKS, WIN_THRESHOLD
+from config import DATABASE_URL, TASKS, WIN_THRESHOLD
+
+
+# ── Пул соединений ────────────────────────────────────────────────────────────
+
+_pool: asyncpg.Pool | None = None
+
+
+async def _get_pool() -> asyncpg.Pool:
+    global _pool
+    if _pool is None:
+        _pool = await asyncpg.create_pool(DATABASE_URL)
+    return _pool
 
 
 # ── Инициализация + миграция ──────────────────────────────────────────────────
@@ -27,29 +39,28 @@ from config import DB_PATH, TASKS, WIN_THRESHOLD
 async def init_db() -> None:
     """
     Создаёт таблицу users если её нет.
-    Если таблица уже существует (старая схема с 9 заданиями),
-    автоматически добавляет недостающие колонки через ALTER TABLE.
+    Автоматически добавляет недостающие колонки через ALTER TABLE.
     """
     task_columns = ""
     for i in TASKS:
         task_columns += f"task_{i} INTEGER NOT NULL DEFAULT 0,\n"
         task_columns += f"ts_{i}   TEXT,\n"
 
-    async with aiosqlite.connect(DB_PATH) as db:
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
         # Создаём таблицу с полной схемой (для новых БД)
-        await db.execute(f"""
+        await conn.execute(f"""
             CREATE TABLE IF NOT EXISTS users (
-                user_id      INTEGER PRIMARY KEY,
+                user_id      BIGINT PRIMARY KEY,
                 username     TEXT,
                 {task_columns}
                 notified_win INTEGER NOT NULL DEFAULT 0,
                 ts_win       TEXT
             )
         """)
-        await db.commit()
 
         # Миграция: добавляем колонки, которых может не быть в старых БД
-        existing_cols = await _get_columns(db)
+        existing_cols = await _get_columns(conn)
         needed_cols: list[tuple[str, str]] = []
         for i in TASKS:
             needed_cols.append((f"task_{i}", "INTEGER NOT NULL DEFAULT 0"))
@@ -60,44 +71,42 @@ async def init_db() -> None:
         for col_name, col_def in needed_cols:
             if col_name not in existing_cols:
                 try:
-                    await db.execute(f"ALTER TABLE users ADD COLUMN {col_name} {col_def}")
-                    await db.commit()
+                    await conn.execute(f"ALTER TABLE users ADD COLUMN {col_name} {col_def}")
                 except Exception:
                     pass  # Колонка уже есть — игнорируем
 
 
-async def _get_columns(db: aiosqlite.Connection) -> set[str]:
+async def _get_columns(conn: asyncpg.Connection) -> set[str]:
     """Возвращает множество имён колонок таблицы users."""
-    async with db.execute("PRAGMA table_info(users)") as cur:
-        rows = await cur.fetchall()
-    return {row[1] for row in rows}
+    rows = await conn.fetch(
+        "SELECT column_name FROM information_schema.columns "
+        "WHERE table_name = 'users'"
+    )
+    return {row["column_name"] for row in rows}
 
 
 # ── Пользователи ──────────────────────────────────────────────────────────────
 
 async def ensure_user(user_id: int, username: str) -> None:
-    async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute(
-            "INSERT OR IGNORE INTO users (user_id, username) VALUES (?, ?)",
-            (user_id, username or ""),
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO users (user_id, username) VALUES ($1, $2) "
+            "ON CONFLICT (user_id) DO UPDATE SET username = EXCLUDED.username",
+            user_id, username or "",
         )
-        await db.execute(
-            "UPDATE users SET username = ? WHERE user_id = ?",
-            (username or "", user_id),
-        )
-        await db.commit()
 
 
 async def get_user_tasks(user_id: int) -> dict[int, bool]:
     cols = ", ".join(f"task_{i}" for i in TASKS)
-    async with aiosqlite.connect(DB_PATH) as db:
-        async with db.execute(
-            f"SELECT {cols} FROM users WHERE user_id = ?", (user_id,)
-        ) as cur:
-            row = await cur.fetchone()
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            f"SELECT {cols} FROM users WHERE user_id = $1", user_id
+        )
     if row is None:
         return {i: False for i in TASKS}
-    return {i: bool(row[idx]) for idx, i in enumerate(TASKS)}
+    return {i: bool(row[f"task_{i}"]) for i in TASKS}
 
 
 async def complete_task(user_id: int, task_id: int) -> int:
@@ -105,47 +114,46 @@ async def complete_task(user_id: int, task_id: int) -> int:
     Отмечает задание выполненным. Возвращает новое суммарное кол-во выполненных.
     """
     now = datetime.now(timezone.utc).isoformat()
-    async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute(
-            f"UPDATE users SET task_{task_id} = 1, ts_{task_id} = ? WHERE user_id = ?",
-            (now, user_id),
+    sum_cols = " + ".join(f"task_{i}" for i in TASKS)
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            f"UPDATE users SET task_{task_id} = 1, ts_{task_id} = $1 WHERE user_id = $2",
+            now, user_id,
         )
-        await db.commit()
-        sum_cols = " + ".join(f"task_{i}" for i in TASKS)
-        async with db.execute(
-            f"SELECT {sum_cols} FROM users WHERE user_id = ?", (user_id,)
-        ) as cur:
-            row = await cur.fetchone()
-    return int(row[0]) if row else 0
+        row = await conn.fetchrow(
+            f"SELECT {sum_cols} AS total FROM users WHERE user_id = $1", user_id
+        )
+    return int(row["total"]) if row else 0
 
 
 async def is_task_done(user_id: int, task_id: int) -> bool:
-    async with aiosqlite.connect(DB_PATH) as db:
-        async with db.execute(
-            f"SELECT task_{task_id} FROM users WHERE user_id = ?", (user_id,)
-        ) as cur:
-            row = await cur.fetchone()
-    return bool(row[0]) if row else False
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            f"SELECT task_{task_id} FROM users WHERE user_id = $1", user_id
+        )
+    return bool(row[f"task_{task_id}"]) if row else False
 
 
 async def was_notified_win(user_id: int) -> bool:
-    async with aiosqlite.connect(DB_PATH) as db:
-        async with db.execute(
-            "SELECT notified_win FROM users WHERE user_id = ?", (user_id,)
-        ) as cur:
-            row = await cur.fetchone()
-    return bool(row[0]) if row else False
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT notified_win FROM users WHERE user_id = $1", user_id
+        )
+    return bool(row["notified_win"]) if row else False
 
 
 async def mark_notified_win(user_id: int) -> None:
     """Ставит флаг победы и фиксирует точное время достижения порога."""
     now = datetime.now(timezone.utc).isoformat()
-    async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute(
-            "UPDATE users SET notified_win = 1, ts_win = ? WHERE user_id = ?",
-            (now, user_id),
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE users SET notified_win = 1, ts_win = $1 WHERE user_id = $2",
+            now, user_id,
         )
-        await db.commit()
 
 
 # ── Экспорт ───────────────────────────────────────────────────────────────────
@@ -167,12 +175,12 @@ async def _fetch_all_rows() -> list[list]:
     task_cols = ", ".join(f"task_{i}, ts_{i}" for i in TASKS)
     sum_expr = " + ".join(f"task_{i}" for i in TASKS)
 
-    async with aiosqlite.connect(DB_PATH) as db:
-        async with db.execute(
-            f"SELECT user_id, username, {task_cols}, {sum_expr} as total, ts_win "
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"SELECT user_id, username, {task_cols}, {sum_expr} AS total, ts_win "
             f"FROM users ORDER BY ts_win ASC, user_id ASC"
-        ) as cur:
-            rows = await cur.fetchall()
+        )
     return [list(r) for r in rows]
 
 

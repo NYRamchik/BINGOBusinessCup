@@ -15,7 +15,7 @@ ADMIN_IDS: list[int] = [
 ]
 ALBUM_LATENCY = 0.7
 # ── База данных ───────────────────────────────────────────────────────────────
-DB_PATH: str = "bingo.db"
+DATABASE_URL: str = os.getenv("DATABASE_URL", "")
 
 # ── Задания бинго (16 штук, сетка 4×4) ───────────────────────────────────────
 TASKS: dict[int, str] = {
