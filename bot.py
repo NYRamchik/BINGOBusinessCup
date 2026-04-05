@@ -26,7 +26,6 @@ from aiogram.fsm.storage.memory import MemoryStorage
 
 from config import BOT_TOKEN, ADMIN_CHAT_ID, ADMIN_IDS, ALBUM_LATENCY
 from database import init_db
-from migrate_sqlite_to_postgres import migrate
 from middleware.album import AlbumMiddleware
 from handlers import user as user_handlers
 from handlers import admin as admin_handlers
@@ -52,12 +51,13 @@ async def main() -> None:
     logger.info("База данных инициализирована / мигрирована.")
 
     # ── Миграция данных из SQLite в PostgreSQL (если есть) ──
-    logger.info("🔄 Checking for SQLite data to migrate...")
-    try:
-        await migrate()
-        logger.info("✅ Migration check complete")
-    except Exception as exc:
-        logger.error("Migration failed, continuing without it: %s", exc)
+    # DISABLED FOR NOW - causing startup hang
+    # logger.info("🔄 Checking for SQLite data to migrate...")
+    # try:
+    #     await migrate()
+    #     logger.info("✅ Migration check complete")
+    # except Exception as exc:
+    #     logger.error("Migration failed, continuing without it: %s", exc)
 
     # ── FSM Storage (using MemoryStorage for now) ──
     storage = MemoryStorage()
