@@ -9,6 +9,7 @@ handlers/admin.py — Хэндлеры для администраторов.
 
 from aiogram import Router, F, Bot
 from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message, BufferedInputFile
 
 from config import ADMIN_IDS, ADMIN_CHAT_ID, TASKS, WIN_THRESHOLD
@@ -19,10 +20,13 @@ from database import (
     mark_notified_win,
     export_csv,
     export_xlsx,
+    clear_all_task_submissions,
+    reset_all_user_progress,
     _get_pool,
 )
 from keyboards import main_menu_keyboard
 from filters import IsAdmin
+from states import ClearGame
 
 router = Router()
 
@@ -188,3 +192,52 @@ async def cmd_export_csv(message: Message) -> None:
         document=BufferedInputFile(csv_bytes, filename="bingo_results.csv"),
         caption="📊 Результаты BINGO (CSV)",
     )
+
+
+# ── /clear_game — Очистка данных игры ────────────────────────────────────────
+
+@router.message(Command("clear_game"), IsAdmin())
+async def cmd_clear_game(message: Message, state: FSMContext) -> None:
+    """Запрашивает подтверждение перед полной очисткой данных игры. Только для админов."""
+    await state.set_state(ClearGame.waiting_for_confirmation)
+    await message.answer(
+        "⚠️ <b>ВНИМАНИЕ!</b>\n\n"
+        "Это действие удалит:\n"
+        "• Все сабмишны пользователей (<code>task_submissions</code>)\n"
+        "• Весь прогресс пользователей (выполненные задания, победные флаги)\n\n"
+        "Определения заданий (<code>tasks</code>) останутся нетронутыми.\n\n"
+        "<b>Это действие необратимо!</b>\n\n"
+        "Введи <code>ОЧИСТИТЬ</code> для подтверждения или /cancel для отмены.",
+        parse_mode="HTML",
+    )
+
+
+@router.message(Command("cancel"), IsAdmin(), ClearGame.waiting_for_confirmation)
+async def cmd_cancel_clear(message: Message, state: FSMContext) -> None:
+    """Отменяет операцию очистки."""
+    await state.clear()
+    await message.answer("✅ Операция отменена. Данные не тронуты.")
+
+
+@router.message(ClearGame.waiting_for_confirmation, IsAdmin())
+async def cmd_confirm_clear(message: Message, state: FSMContext) -> None:
+    """Обрабатывает подтверждение очистки данных игры."""
+    if message.text and message.text.strip() == "ОЧИСТИТЬ":
+        await state.clear()
+        await message.answer("⏳ Очищаю данные игры...")
+        await clear_all_task_submissions()
+        await reset_all_user_progress()
+        await message.answer(
+            "✅ <b>Данные игры очищены!</b>\n\n"
+            "• Все сабмишны удалены\n"
+            "• Прогресс всех пользователей сброшен\n"
+            "• Определения заданий сохранены\n\n"
+            "Новая игра готова к старту! 🚀",
+            parse_mode="HTML",
+        )
+    else:
+        await message.answer(
+            "❌ Неверное слово подтверждения.\n\n"
+            "Введи <code>ОЧИСТИТЬ</code> для подтверждения или /cancel для отмены.",
+            parse_mode="HTML",
+        )
