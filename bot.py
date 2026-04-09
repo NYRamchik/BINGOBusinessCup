@@ -29,6 +29,7 @@ from database import init_db
 from middleware.album import AlbumMiddleware
 from handlers import user as user_handlers
 from handlers import admin as admin_handlers
+from handlers import admin_tasks as admin_tasks_handlers
 
 logging.basicConfig(
     level=logging.INFO,
@@ -78,6 +79,7 @@ async def main() -> None:
 
     # ── Роутеры (admin первым — чтобы /export не перехватил user-хэндлер) ──
     dp.include_router(admin_handlers.router)
+    dp.include_router(admin_tasks_handlers.router)
     dp.include_router(user_handlers.router)
     logger.info("✅ Routers registered")
 

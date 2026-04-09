@@ -20,6 +20,7 @@ import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment
 
 from config import DATABASE_URL, TASKS, WIN_THRESHOLD
+from data.tasks_init import TASKS_DATA
 
 
 # ── Пул соединений ────────────────────────────────────────────────────────────
@@ -74,6 +75,56 @@ async def init_db() -> None:
                     await conn.execute(f"ALTER TABLE users ADD COLUMN {col_name} {col_def}")
                 except Exception:
                     pass  # Колонка уже есть — игнорируем
+
+        # ── Таблицы заданий ──
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS tasks (
+                id SERIAL PRIMARY KEY,
+                task_number INT UNIQUE NOT NULL,
+                name VARCHAR(255) NOT NULL,
+                description TEXT NOT NULL,
+                submission_type VARCHAR(100) NOT NULL,
+                reference_photo_url TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS task_submissions (
+                id SERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL,
+                task_id INT NOT NULL REFERENCES tasks(id),
+                submission_data JSONB NOT NULL,
+                submitted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        await conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_task_submissions_user
+            ON task_submissions(user_id)
+        """)
+
+        await conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_task_submissions_task
+            ON task_submissions(task_id)
+        """)
+
+        # ── Заполняем задания начальными данными (если таблица пустая) ──
+        count = await conn.fetchval("SELECT COUNT(*) FROM tasks")
+        if count == 0:
+            for task in TASKS_DATA:
+                await conn.execute(
+                    """
+                    INSERT INTO tasks (task_number, name, description, submission_type)
+                    VALUES ($1, $2, $3, $4)
+                    ON CONFLICT (task_number) DO NOTHING
+                    """,
+                    task["task_number"],
+                    task["name"],
+                    task["description"],
+                    task["submission_type"],
+                )
 
 
 async def _get_columns(conn: asyncpg.Connection) -> set[str]:
@@ -264,3 +315,84 @@ async def export_xlsx() -> bytes:
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+# ── Задания (tasks) ───────────────────────────────────────────────────────────
+
+async def get_all_tasks() -> list[asyncpg.Record]:
+    """Возвращает все задания, отсортированные по номеру."""
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        return await conn.fetch(
+            "SELECT * FROM tasks ORDER BY task_number"
+        )
+
+
+async def get_task_by_number(task_number: int) -> asyncpg.Record | None:
+    """Возвращает задание по его номеру (1–16)."""
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        return await conn.fetchrow(
+            "SELECT * FROM tasks WHERE task_number = $1", task_number
+        )
+
+
+async def get_task_by_id(task_id: int) -> asyncpg.Record | None:
+    """Возвращает задание по первичному ключу."""
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        return await conn.fetchrow(
+            "SELECT * FROM tasks WHERE id = $1", task_id
+        )
+
+
+async def update_task_reference_photo(task_number: int, photo_file_id: str) -> bool:
+    """Обновляет reference_photo_url задания. Возвращает True если задание найдено."""
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        result = await conn.execute(
+            """
+            UPDATE tasks
+            SET reference_photo_url = $1, updated_at = CURRENT_TIMESTAMP
+            WHERE task_number = $2
+            """,
+            photo_file_id, task_number,
+        )
+    return result != "UPDATE 0"
+
+
+async def update_task_description(task_number: int, description: str) -> bool:
+    """Обновляет описание задания. Возвращает True если задание найдено."""
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        result = await conn.execute(
+            """
+            UPDATE tasks
+            SET description = $1, updated_at = CURRENT_TIMESTAMP
+            WHERE task_number = $2
+            """,
+            description, task_number,
+        )
+    return result != "UPDATE 0"
+
+
+async def save_task_submission(
+    user_id: int, task_number: int, submission_data: dict
+) -> asyncpg.Record | None:
+    """Сохраняет сабмишн пользователя. Возвращает запись или None если задание не найдено."""
+    import json
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        task = await conn.fetchrow(
+            "SELECT id FROM tasks WHERE task_number = $1", task_number
+        )
+        if not task:
+            return None
+        return await conn.fetchrow(
+            """
+            INSERT INTO task_submissions (user_id, task_id, submission_data)
+            VALUES ($1, $2, $3)
+            RETURNING *
+            """,
+            user_id, task["id"], json.dumps(submission_data),
+        )

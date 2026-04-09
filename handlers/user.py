@@ -11,12 +11,19 @@ import asyncio
 from collections import defaultdict
 
 from aiogram import Router, F, Bot
-from aiogram.filters import CommandStart
+from aiogram.filters import CommandStart, Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery, InputMediaPhoto
 
-from config import TASKS, TASK_DESCRIPTIONS, ADMIN_CHAT_ID
-from database import ensure_user, get_user_tasks, is_task_done
+from config import TASKS, TASK_DESCRIPTIONS, TASK_SUBMISSION_TYPES, ADMIN_CHAT_ID
+from database import (
+    ensure_user,
+    get_user_tasks,
+    is_task_done,
+    get_all_tasks,
+    get_task_by_number,
+    save_task_submission,
+)
 from keyboards import main_menu_keyboard, admin_review_keyboard
 from states import ProofUpload
 
@@ -52,6 +59,53 @@ async def cmd_start(message: Message) -> None:
     )
 
 
+# ── /tasks — список всех заданий ─────────────────────────────────────────────
+
+@router.message(Command("tasks"))
+async def cmd_tasks(message: Message) -> None:
+    """Показывает список всех 16 заданий с кратким описанием."""
+    tasks_db = await get_all_tasks()
+
+    # Строим текст из БД (актуальные описания) или из конфига как запасной вариант
+    lines = ["📋 <b>Задания Business Cup 2026:</b>\n"]
+
+    submission_hints = {
+        "photo": "📸 фото",
+        "text": "✏️ текст",
+        "link": "🔗 ссылка",
+        "photo_text": "📸 фото + ✏️ текст",
+    }
+
+    if tasks_db:
+        for task in tasks_db:
+            hint = submission_hints.get(task["submission_type"], task["submission_type"])
+            lines.append(
+                f"<b>#{task['task_number']}. {task['name']}</b>\n"
+                f"  {task['description']}\n"
+                f"  <i>Формат сдачи: {hint}</i>"
+            )
+    else:
+        # Запасной вариант — из конфига
+        for num, name in TASKS.items():
+            hint = submission_hints.get(TASK_SUBMISSION_TYPES.get(num, "photo"), "📸 фото")
+            lines.append(f"<b>#{num}. {name}</b>\n  <i>Формат: {hint}</i>")
+
+    text = "\n\n".join(lines)
+    if len(text) <= 4096:
+        await message.answer(text, parse_mode="HTML")
+    else:
+        # Отправляем по частям
+        chunk = lines[0] + "\n\n"
+        for line in lines[1:]:
+            if len(chunk) + len(line) + 2 > 4096:
+                await message.answer(chunk.strip(), parse_mode="HTML")
+                chunk = line + "\n\n"
+            else:
+                chunk += line + "\n\n"
+        if chunk.strip():
+            await message.answer(chunk.strip(), parse_mode="HTML")
+
+
 # ── Нажатие на задание ────────────────────────────────────────────────────────
 
 @router.callback_query(F.data.startswith("task:"))
@@ -67,14 +121,44 @@ async def task_selected(callback: CallbackQuery, state: FSMContext) -> None:
     await state.update_data(task_id=task_id)
     await state.set_state(ProofUpload.waiting_for_proof)
 
-    description = TASK_DESCRIPTIONS[task_id]
-    await callback.message.answer(
+    # Получаем актуальное описание и фото из БД
+    task_db = await get_task_by_number(task_id)
+    description = TASK_DESCRIPTIONS.get(task_id, f"Задание #{task_id}")
+
+    # Подсказка по формату сдачи
+    submission_type = TASK_SUBMISSION_TYPES.get(task_id, "photo")
+    if task_db:
+        submission_type = task_db["submission_type"]
+        description = (
+            f"<b>#{task_db['task_number']}. {task_db['name']}</b>\n\n"
+            f"{task_db['description']}"
+        )
+
+    format_hints = {
+        "photo": "📸 фото (можно несколько сразу)",
+        "text": "✏️ текст",
+        "link": "🔗 ссылку (URL)",
+        "photo_text": "📸 фото и ✏️ текст",
+    }
+    format_hint = format_hints.get(submission_type, "📸 фото или ✏️ текст")
+
+    prompt = (
         f"{description}\n\n"
         f"──────────────────\n"
-        f"Отправь пруф: 📸 фото (можно несколько) или ✏️ текст\n"
-        f"Для отмены: /cancel",
-        parse_mode="HTML",
+        f"Отправь пруф: {format_hint}\n"
+        f"Для отмены: /cancel"
     )
+
+    # Если есть фото-образец — отправляем его вместе с описанием
+    if task_db and task_db["reference_photo_url"]:
+        await callback.message.answer_photo(
+            photo=task_db["reference_photo_url"],
+            caption=prompt,
+            parse_mode="HTML",
+        )
+    else:
+        await callback.message.answer(prompt, parse_mode="HTML")
+
     await callback.answer()
 
 
@@ -108,8 +192,11 @@ async def proof_photo_received(message: Message, state: FSMContext, bot: Bot, al
         # Одиночное фото
         photos = [message.photo[-1].file_id]
 
+    # Сохраняем сабмишн в БД
+    await save_task_submission(user.id, task_id, {"photo_file_ids": photos})
+
     # Отправляем в админ-чат
-    await _send_photos_to_admin(bot, user.id, user.username or user.full_name, 
+    await _send_photos_to_admin(bot, user.id, user.username or user.full_name,
                                 photos, task_id)
 
     # Уведомляем пользователя
@@ -154,38 +241,8 @@ async def _send_photos_to_admin(bot: Bot, user_id: int, username: str,
             parse_mode="HTML",
         )
 
-    # Уведомляем пользователя
-    try:
-        done = await get_user_tasks(user_id)
-        await bot.send_message(
-            chat_id=chat_id,
-            text="⏳ Пруф отправлен на проверку! Ожидай ответа от организаторов.",
-            reply_markup=main_menu_keyboard(done),
-        )
-    except Exception:
-        pass
 
-
-async def _send_single_photo(bot: Bot, user_id: int, username: str,
-                              file_id: str, task_id: int) -> None:
-    """Пересылает одиночное фото в чат админов."""
-    task_name = TASKS[task_id]
-    username_display = f"@{username}" if username and not username.lstrip("-").isdigit() else f"ID {user_id}"
-    caption = (
-        f"📬 <b>Новый пруф</b>\n"
-        f"👤 Пользователь: {username_display} (ID: <code>{user_id}</code>)\n"
-        f"📋 Задание #{task_id}: <b>{task_name}</b>"
-    )
-    await bot.send_photo(
-        chat_id=ADMIN_CHAT_ID,
-        photo=file_id,
-        caption=caption,
-        reply_markup=admin_review_keyboard(user_id, task_id),
-        parse_mode="HTML",
-    )
-
-
-# ── Приём пруфа: ТЕКСТ ───────────────────────────────────────────────────────
+# ── Приём пруфа: ТЕКСТ (включая ссылки) ──────────────────────────────────────
 
 @router.message(ProofUpload.waiting_for_proof, F.text)
 async def proof_text_received(message: Message, state: FSMContext, bot: Bot) -> None:
@@ -196,12 +253,28 @@ async def proof_text_received(message: Message, state: FSMContext, bot: Bot) -> 
 
     await state.clear()
 
+    # Определяем тип сдачи для правильного отображения в чате админов
+    submission_type = TASK_SUBMISSION_TYPES.get(task_id, "text")
+    text_content = message.text.strip()
+
+    # Определяем, является ли текст ссылкой
+    is_link = text_content.startswith(("http://", "https://", "www."))
+    if is_link or submission_type == "link":
+        proof_label = "🔗 Ссылка"
+        submission_data = {"link": text_content}
+    else:
+        proof_label = "💬 Текст"
+        submission_data = {"text": text_content}
+
+    # Сохраняем сабмишн в БД
+    await save_task_submission(user.id, task_id, submission_data)
+
     username_display = f"@{user.username}" if user.username else user.full_name
     admin_text = (
-        f"📬 <b>Новый пруф (текст)</b>\n"
+        f"📬 <b>Новый пруф ({proof_label.lower()})</b>\n"
         f"👤 Пользователь: {username_display} (ID: <code>{user.id}</code>)\n"
         f"📋 Задание #{task_id}: <b>{task_name}</b>\n\n"
-        f"💬 Текст:\n<i>{message.text}</i>"
+        f"{proof_label}:\n<i>{text_content}</i>"
     )
 
     await bot.send_message(
@@ -221,10 +294,21 @@ async def proof_text_received(message: Message, state: FSMContext, bot: Bot) -> 
 # ── Неверный тип сообщения в FSM ─────────────────────────────────────────────
 
 @router.message(ProofUpload.waiting_for_proof)
-async def proof_wrong_type(message: Message) -> None:
+async def proof_wrong_type(message: Message, state: FSMContext) -> None:
+    data = await state.get_data()
+    task_id = data.get("task_id")
+    submission_type = TASK_SUBMISSION_TYPES.get(task_id, "photo") if task_id else "photo"
+
+    format_hints = {
+        "photo": "📸 фото (одно или несколько сразу)",
+        "text": "✏️ текст",
+        "link": "🔗 ссылку (URL)",
+        "photo_text": "📸 фото или ✏️ текст",
+    }
+    hint = format_hints.get(submission_type, "📸 фото или ✏️ текст")
+
     await message.answer(
-        "⚠️ Пожалуйста, отправь <b>фото</b> (одно или несколько сразу) "
-        "или <b>текст</b> в качестве пруфа.\n"
+        f"⚠️ Для этого задания нужно отправить: {hint}\n"
         "Для отмены: /cancel",
         parse_mode="HTML",
     )
