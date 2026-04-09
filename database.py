@@ -13,6 +13,7 @@ database.py — Все операции с PostgreSQL через asyncpg.
 import asyncpg
 import csv
 import io
+import logging
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -21,6 +22,8 @@ from openpyxl.styles import Font, PatternFill, Alignment
 
 from config import DATABASE_URL, TASKS, WIN_THRESHOLD
 from data.tasks_init import TASKS_DATA
+
+logger = logging.getLogger(__name__)
 
 
 # ── Пул соединений ────────────────────────────────────────────────────────────
@@ -396,3 +399,30 @@ async def save_task_submission(
             """,
             user_id, task["id"], json.dumps(submission_data),
         )
+
+
+# ── Сброс данных игры ─────────────────────────────────────────────────────────
+
+async def clear_all_task_submissions() -> None:
+    """Удаляет все сабмишны из таблицы task_submissions. Использовать с осторожностью!"""
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute("DELETE FROM task_submissions")
+        logger.info("✅ All task submissions cleared")
+
+
+async def reset_all_user_progress() -> None:
+    """
+    Сбрасывает прогресс всех пользователей: обнуляет task_N, ts_N,
+    notified_win и ts_win. Определения заданий (таблица tasks) не трогает.
+    Использовать с осторожностью!
+    """
+    reset_cols = ", ".join(
+        f"task_{i} = 0, ts_{i} = NULL" for i in TASKS
+    )
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            f"UPDATE users SET {reset_cols}, notified_win = 0, ts_win = NULL"
+        )
+        logger.info("✅ All user progress reset")
