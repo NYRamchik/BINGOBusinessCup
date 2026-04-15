@@ -1,200 +1,146 @@
 # 👨‍💼 Admin Commands Reference
 
-Complete guide to all administrator commands for the BINGOBusinessCup bot. Admin access is controlled by the `ADMIN_IDS` environment variable — only users whose Telegram ID is listed there can use these commands.
-
----
+Complete guide to all administrator commands for the FLOOD-LEADERBOARD-TG-BOT.
 
 ## User Commands (available to everyone)
 
 ### /start
-Registers the user and shows the main BINGO grid menu.
+Shows the main menu with available commands.
 
 **Usage**: `/start`
 
-**Output**: 4×4 inline keyboard with all 16 tasks. Completed tasks are visually marked. Shows current progress (e.g., `Выполнено: 3/16`).
+**Output**: Menu with buttons for leaderboard, stats, and other commands.
 
 ---
 
-### /tasks
-Lists all 16 challenges with their full descriptions and submission format.
+### /leaderboard
+Display the top 10 users by message count.
 
-**Usage**: `/tasks`
-
-**Output**: Numbered list of all tasks pulled from the database, including the submission type (📸 photo, ✏️ text, 🔗 link).
-
----
-
-### /cancel
-Cancels the current proof submission flow and returns to the main menu.
-
-**Usage**: `/cancel`
-
-Works at any point during proof submission (waiting for photo, text, or link).
-
----
-
-## Task Management (admin only)
-
-### /upload_task
-Upload or update a task's reference photo and description. The reference photo is shown to users when they tap the task button.
-
-**Usage**: `/upload_task`
-
-**Steps**:
-1. Send `/upload_task`
-2. Enter the task number (1–16)
-3. Send a photo — this becomes the reference/example photo shown to users
-4. Send the task description text
-
-**Example**:
-```
-/upload_task
-→ Bot: "Введи номер задания (1–16)"
-→ You: 1
-→ Bot: "Отправь фото-образец для задания #1 «Лицо ивента»"
-→ You: [send photo]
-→ Bot: "Теперь отправь описание для задания #1"
-→ You: Сделать селфи на фоне главного баннера Business Cup 2026.
-→ Bot: "✅ Задание #1 обновлено!"
-```
-
-Send `/cancel` at any step to abort.
-
----
-
-### /edit_desc
-Edit only the description of a task without changing its reference photo.
-
-**Usage**: `/edit_desc`
-
-**Steps**:
-1. Send `/edit_desc`
-2. Enter the task number (1–16)
-3. The bot shows the current description
-4. Send the new description text
-
-**Example**:
-```
-/edit_desc
-→ Bot: "Введи номер задания"
-→ You: 5
-→ Bot: shows current description
-→ You: Updated description for task 5
-→ Bot: "✅ Описание задания #5 обновлено!"
-```
-
----
-
-### /list_tasks
-Show all 16 tasks with their current status — useful for verifying setup before an event.
-
-**Usage**: `/list_tasks`
+**Usage**: `/leaderboard`
 
 **Output**:
 ```
-📋 Все задания Business Cup:
+🏆 TOP 10 LEADERBOARD
 
-#1 Лицо ивента
-  Тип: photo | Фото: ✅
-
-#2 Zimran Corner
-  Тип: photo | Фото: ❌
-
-#3 Команда в сборе
-  Тип: photo | Фото: ✅
+1. 🥇 @username1 — 245 messages
+2. 🥈 @username2 — 198 messages
+3. 🥉 @username3 — 187 messages
 ...
+10. @username10 — 45 messages
 ```
 
-`Фото: ✅` means a reference photo has been uploaded. `Фото: ❌` means no reference photo yet (task still works, just without an example image).
+---
+
+### /top50
+Display the top 50 users by message count.
+
+**Usage**: `/top50`
+
+**Output**: Extended leaderboard with 50 users, formatted in multiple messages if needed.
 
 ---
 
-## Results & Export (admin only)
+### /mystats
+Show your personal activity statistics.
 
-### /export
-Export all user submissions as a formatted Excel (XLSX) file.
+**Usage**: `/mystats`
 
-**Usage**: `/export`
+**Output**:
+```
+📊 YOUR STATISTICS
 
-**Output**: `bingo_results.xlsx` with:
-- One row per user
-- Columns: `user_id`, `username`, task completion columns (✓/✗ with colour coding), timestamps, total completed, win timestamp
-- Green cells = completed, red cells = not completed
-- Bold red highlighting for winners (ts_win column)
-- Frozen header row and first two columns for easy scrolling
-
----
-
-### /exportcsv
-Export all user submissions as a CSV file.
-
-**Usage**: `/exportcsv`
-
-**Output**: `bingo_results.csv` with UTF-8 BOM encoding (opens correctly in Excel) containing:
-- `user_id`, `username`
-- `task_N | <task name>` columns (1 = completed, 0 = not)
-- `ts_N (время выполнения)` timestamp columns
-- `всего выполнено` (total completed count)
-- `ts_win (время победы)` (win timestamp)
+👤 Username: @yourname
+💬 Messages: 42
+👍 Reactions: 18
+📅 First seen: 2026-04-10 14:30
+⏰ Last activity: 2026-04-15 09:45
+🏅 Rank: #7
+```
 
 ---
 
-## Game Management (admin only)
+### /alltime
+Show all-time rankings (all users who have ever participated).
 
-### /clear_game
-⚠️ **IRREVERSIBLE** — Clears all game data to prepare for a new event.
+**Usage**: `/alltime`
 
-**Usage**: `/clear_game`
+**Output**: Complete leaderboard with all users, paginated if necessary.
+
+---
+
+## Admin Commands (admin only)
+
+### /reset_leaderboard
+⚠️ **IRREVERSIBLE** — Clear all activity data for a fresh start.
+
+**Usage**: `/reset_leaderboard`
 
 **What it clears**:
-- All entries in `task_submissions` table
-- All user progress: `task_1`–`task_16` reset to 0, all `ts_N` set to NULL
-- `notified_win` and `ts_win` reset for all users
+- All message counts
+- All reaction counts
+- All activity timestamps
+- Complete leaderboard history
 
 **What it preserves**:
-- Task definitions (names, descriptions, reference photos in `tasks` table)
-- User profiles (`users` table rows remain, just progress is zeroed)
+- Nothing — complete reset
 
 **Confirmation flow**:
-1. Send `/clear_game`
-2. Bot shows a warning listing exactly what will be deleted
+1. Send `/reset_leaderboard`
+2. Bot shows a warning
 3. Type `ОЧИСТИТЬ` (exactly, in Cyrillic) to confirm
-4. Or send `/cancel` to abort safely
+4. Or `/cancel` to abort safely
 
 **Example**:
 ```
-/clear_game
-→ Bot: "⚠️ ВНИМАНИЕ! Это действие удалит..."
+/reset_leaderboard
+→ Bot: "⚠️ ВНИМАНИЕ! Это удалит все данные активности..."
 → You: ОЧИСТИТЬ
-→ Bot: "✅ Данные игры очищены!"
+→ Bot: "✅ Leaderboard reset!"
 ```
 
 ---
 
-## Submission Review
+### /export
+Export the current leaderboard as a CSV file.
 
-When a user submits proof for a task, it appears in the admin chat automatically. No command needed — just monitor the chat.
+**Usage**: `/export`
 
-**Submission format in admin chat**:
+**Output**: CSV file with columns:
+- `rank` — Position in leaderboard
+- `user_id` — Telegram user ID
+- `username` — Telegram @username
+- `full_name` — User's display name
+- `message_count` — Total messages
+- `reaction_count` — Total reactions
+- `first_seen` — First activity timestamp
+- `last_activity` — Most recent activity timestamp
+
+**File format**: UTF-8 with BOM (opens correctly in Excel)
+
+---
+
+### /stats
+Show overall leaderboard statistics.
+
+**Usage**: `/stats`
+
+**Output**:
 ```
-📬 Новый пруф (1 фото)
-👤 Пользователь: @username (ID: 123456789)
-📋 Задание #1: 📸 Лицо ивента
+📊 LEADERBOARD STATISTICS
 
-[Approve ✅]  [Reject ❌]
+👥 Total users: 127
+💬 Total messages: 12,456
+👍 Total reactions: 3,421
+📅 Tracking since: 2026-04-01
+⏰ Last update: 2026-04-15 10:30
+🏆 Top user: @username1 (245 messages)
 ```
-
-**Approve** (`approve:` callback): Marks the task as complete for the user, sends them a congratulation with updated progress, and edits the admin message to show who approved it.
-
-**Reject** (`reject:` callback): Notifies the user their proof was rejected and they can try again. Edits the admin message to show who rejected it.
-
-**Winner detection**: After each approval, the bot checks if the user has now completed all 16 tasks. If so, it automatically sends a winner congratulation to the user and a winner notification to the admin chat. This fires only once per user (guarded by the `notified_win` flag).
 
 ---
 
 ## Admin Permissions
 
-Only users with IDs listed in the `ADMIN_IDS` environment variable can use admin commands. The `IsAdmin` filter is applied at the router level.
+Only users with IDs listed in the `ADMIN_IDS` environment variable can use admin commands.
 
 **To add a new admin**:
 1. Get their Telegram user ID (they can message [@userinfobot](https://t.me/userinfobot))
@@ -205,29 +151,54 @@ Only users with IDs listed in the `ADMIN_IDS` environment variable can use admin
 
 ## Common Workflows
 
-### Before the Event
+### Before an Event
 
 ```
-/list_tasks              → Check all 16 tasks exist in the database
-/upload_task             → Upload reference photo + description for task 1
-/upload_task             → Upload reference photo + description for task 2
-... (repeat for all 16)
-/list_tasks              → Verify all tasks show Фото: ✅
-```
-
-### During the Event
-
-```
-# Monitor the admin chat for incoming proof submissions
-# Click ✅ Approve or ❌ Reject on each submission
-# Use /export periodically to check overall progress
-```
-
-### After the Event
-
-```
-/export                  → Download final XLSX results
-/exportcsv               → Download CSV results (optional)
-/clear_game              → Reset all data
+/stats                    → Check current leaderboard status
+/reset_leaderboard        → Clear old data if starting fresh
 → Confirm with: ОЧИСТИТЬ
 ```
+
+### During an Event
+
+```
+# Users naturally send /leaderboard and /mystats to check rankings
+# Bot automatically tracks all messages and reactions
+# No admin action needed — just monitor
+```
+
+### After an Event
+
+```
+/export                   → Download final leaderboard as CSV
+/stats                    → Get final statistics
+/reset_leaderboard        → Clear data for next event (optional)
+→ Confirm with: ОЧИСТИТЬ
+```
+
+---
+
+## Tips for Admins
+
+1. **Before Event**: Run `/stats` to verify bot is tracking correctly
+2. **During Event**: Let users check `/leaderboard` and `/mystats` naturally
+3. **After Event**: Export results with `/export` before resetting
+4. **Troubleshooting**: Check logs if leaderboard isn't updating
+
+---
+
+## Troubleshooting
+
+### Leaderboard not updating
+- Verify bot is in the Flood chat
+- Check that messages are being sent in the Flood chat
+- Review logs for any errors
+
+### Admin commands not working
+- Confirm your Telegram user ID is in `ADMIN_IDS`
+- Ensure you're sending commands in a private chat with the bot
+
+### Data loss
+- Ensure the persistent volume is mounted at `/app/data`
+- Check Railway dashboard for volume status
+- Download backups regularly from the Data tab
