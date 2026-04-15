@@ -1,28 +1,33 @@
 # 🚀 Deployment on Railway
 
-This guide walks through deploying the BINGOBusinessCup bot on Railway.
+This guide walks through deploying the FLOOD-LEADERBOARD-TG-BOT on Railway.
 
 ## Prerequisites
 
 - GitHub account with the repository
 - Railway account (free tier available at [railway.app](https://railway.app))
 - Telegram Bot Token from @BotFather
-- A Telegram group or channel to use as the admin chat
+- Chat ID of the Flood chat to track
 
 ## Step 1: Create Railway Project
 
 1. Go to [railway.app](https://railway.app)
 2. Click **New Project**
 3. Select **Deploy from GitHub repo**
-4. Connect your GitHub account and select the `BINGOBusinessCup` repository
+4. Connect your GitHub account and select the `FLOOD-LEADERBOARD-TG-BOT` repository
 5. Railway will detect the Python project and prepare a deployment
 
-## Step 2: Add PostgreSQL Database
+## Step 2: Create Persistent Volume
 
-1. In the Railway project dashboard, click **Add Service**
-2. Select **Database → PostgreSQL**
-3. Railway creates a managed PostgreSQL instance automatically
-4. The `DATABASE_URL` environment variable is injected into your service automatically — no manual configuration needed
+The bot uses SQLite which requires persistent storage. Create a volume:
+
+1. In the Railway project dashboard, go to your bot service
+2. Click **Data** tab
+3. Click **Create Volume**
+4. Set mount path to `/app/data`
+5. Set size to 1 GB (more than enough for activity tracking)
+
+This volume persists across deployments and restarts, keeping your leaderboard data safe.
 
 ## Step 3: Configure Environment Variables
 
@@ -30,11 +35,9 @@ In the Railway dashboard, navigate to your bot service → **Variables** tab and
 
 ```
 BOT_TOKEN=<your_telegram_bot_token>
+FLOOD_CHAT_ID=<chat_id_of_flood_chat>
 ADMIN_IDS=<comma_separated_user_ids>
-ADMIN_CHAT_ID=<your_admin_chat_id>
 ```
-
-`DATABASE_URL` is provided automatically by Railway's PostgreSQL service.
 
 ### Getting Your Values
 
@@ -43,16 +46,15 @@ ADMIN_CHAT_ID=<your_admin_chat_id>
 - Create a new bot with `/newbot` and follow the prompts
 - Copy the token (format: `123456789:ABCdef...`)
 
+**FLOOD_CHAT_ID**:
+- Add the bot to the Flood chat
+- Forward any message from the Flood chat to [@userinfobot](https://t.me/userinfobot)
+- The bot will show you the chat ID
+- Group/channel IDs are typically negative (e.g., `-1001234567890`)
+
 **ADMIN_IDS**:
 - Message [@userinfobot](https://t.me/userinfobot) on Telegram to get your user ID
 - Format: `123456789` for one admin, `123456789,987654321` for multiple
-- These users will have access to all admin commands
-
-**ADMIN_CHAT_ID**:
-- Create a private group or channel for admin notifications
-- Add your bot to the group
-- Forward any message from the group to [@userinfobot](https://t.me/userinfobot) to get the chat ID
-- Group IDs are typically negative (e.g., `-1001234567890`)
 
 ## Step 4: Deploy
 
@@ -65,24 +67,23 @@ Railway deploys automatically when you push to the main branch. For the first de
 
 2. Railway will:
    - Install dependencies from `requirements.txt`
+   - Create the persistent volume at `/app/data`
    - Start the bot with `python bot.py`
-   - Initialize the PostgreSQL database and seed the 16 tasks on first run
+   - Initialize the SQLite database on first run
 
 3. Check the **Logs** tab in Railway dashboard to confirm the bot started successfully. You should see:
    ```
-   База данных инициализирована / мигрирована.
-   ✅ FSM storage initialized (MemoryStorage)
+   ✅ Database initialized
    ✅ Bot instance created
    ✅ Dispatcher created
-   ✅ Middleware registered
    ✅ Routers registered
    🚀 Starting polling...
    ```
 
 ## Step 5: Verify Deployment
 
-1. Send `/start` to your bot on Telegram — you should see the BINGO grid
-2. As an admin, send `/list_tasks` to verify all 16 tasks are in the database
+1. Send `/start` to your bot on Telegram — you should see the main menu
+2. Send `/leaderboard` to verify the bot is tracking activity
 3. Check Railway logs for any errors
 
 ## Updating the Bot
@@ -97,44 +98,48 @@ git push origin main
 
 Railway performs zero-downtime redeploys — the old instance stays up until the new one is healthy.
 
-## Database Migrations
+## Database Persistence
 
-The bot handles schema migrations automatically on startup via `init_db()` in `database.py`. It:
-- Creates all tables if they don't exist
-- Adds any missing columns to existing tables (safe for upgrades)
-- Seeds the 16 tasks if the `tasks` table is empty
+The SQLite database is stored in the persistent volume at `/app/data/activity.db`. This means:
 
-No manual migration steps are required when deploying updates.
+- ✅ Data survives bot restarts
+- ✅ Data survives deployments
+- ✅ Data survives Railway service updates
+- ✅ You can download backups from Railway dashboard
+
+To backup your data:
+1. Go to Railway dashboard → your service → **Data** tab
+2. Click the volume → **Download**
 
 ## Environment Variable Reference
 
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `BOT_TOKEN` | ✅ Yes | Telegram bot token from @BotFather |
-| `DATABASE_URL` | ✅ Yes | PostgreSQL connection string (auto-set by Railway) |
+| `FLOOD_CHAT_ID` | ✅ Yes | Chat ID of the Flood chat to track |
 | `ADMIN_IDS` | ✅ Yes | Comma-separated Telegram user IDs for admins |
-| `ADMIN_CHAT_ID` | ✅ Yes | Chat ID where proof submissions are sent for review |
 
 ## Troubleshooting
 
 ### Bot not responding after deploy
 - Check Railway logs for startup errors
-- Verify `BOT_TOKEN` is correct and the bot is not already running elsewhere (only one polling instance allowed)
-- Ensure `ADMIN_CHAT_ID` is set — the bot raises an error on startup if it's missing
+- Verify `BOT_TOKEN` is correct
+- Ensure bot is added to the Flood chat
 
-### Database connection errors
-- Confirm the PostgreSQL service is running in Railway dashboard
-- Verify `DATABASE_URL` is linked from the PostgreSQL service (check Variables tab — it should show as a reference, not a plain string)
-- Railway's internal `DATABASE_URL` uses the `postgresql://` scheme which asyncpg supports natively
+### Leaderboard not updating
+- Confirm `FLOOD_CHAT_ID` is correct
+- Verify bot has permission to read messages in the Flood chat
+- Check that messages are being sent in the Flood chat
 
-### Bot starts but commands don't work
-- Send `/start` first to register your user in the database
-- For admin commands, confirm your Telegram user ID is in `ADMIN_IDS`
-- Check that `ADMIN_CHAT_ID` matches the chat where you expect proof submissions
+### Database errors
+- Ensure the persistent volume is mounted at `/app/data`
+- Check that the volume has free space
+- Review logs for SQLite errors
 
-### Photos not appearing in admin chat
-- Ensure the bot is a member of the admin chat/group
-- For groups, the bot may need admin rights to send messages
+### Volume not persisting
+- Verify the volume is mounted at `/app/data` in Railway dashboard
+- Check that the bot is writing to `/app/data/activity.db`
+- Restart the service to test persistence
 
 ## Monitoring
 
@@ -142,5 +147,18 @@ Railway provides built-in observability in the dashboard:
 - **Logs** — Real-time and historical log streaming
 - **Metrics** — CPU and memory usage graphs
 - **Deployments** — Full deployment history with rollback support
+- **Data** — Volume management and backup
 
-The bot is I/O-bound (async polling), so CPU usage stays minimal. Memory baseline is approximately 120–150 MB.
+The bot is I/O-bound (async polling), so CPU usage stays minimal. Memory baseline is approximately 100–150 MB.
+
+## Scaling
+
+The current Railway plan handles:
+- 200+ concurrent users
+- Real-time leaderboard updates
+- Full activity tracking
+
+To scale further:
+- Upgrade Railway plan
+- Migrate to PostgreSQL for larger datasets
+- Implement caching layer
